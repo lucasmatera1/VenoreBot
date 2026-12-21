@@ -1,0 +1,17 @@
+DOCUMENTO HISTÓRICO: consulte GUIA_ATUAL.md para a versão 0.7.
+Não aplique o atualizador 0.6 nem siga as instruções antigas de execução abaixo.
+
+VenoreBot 0.6 | Master Sorcerer em Rookgaard
+
+Feche o programa, extraia o ZIP inteiro e execute ATUALIZAR.bat. O atualizador mantém capturas, configurações e ambiente Python. Arquivos substituídos vão para uma pasta backup_antes_06_... na instalação original. Para desfazer, feche a aplicação e restaure os arquivos desse backup.
+
+Teste sem jogar
+Deixe as duas caixas desmarcadas. Clique em Rever último campo. Se o arquivo não for o desejado, use Analisar screenshot e escolha o PNG cujo nome começa com Campo_. Esse modo local não envia comandos. Se o PNG de referência Campo_20261220_012105_913016.png estiver selecionado, o resultado esperado é mapa 986x724, jogador identificado, 12 candidatos a inimigo, 16 orbs azuis e sugestão D. Não há arquivos pessoais de referência neste pacote.
+
+Na prévia, branco marca o jogador, vermelho marca candidatos a inimigos, azul e verde indicam XP e dourado indica baú. A seta turquesa é a sugestão de movimento atual. X laranja indica uma direção descartada. A contagem trata barras cortadas como candidatos. Nem todas as criaturas simuladas pelo jogo estão visíveis.
+
+Para outra captura, mantenha as caixas desmarcadas e use Iniciar. Deixe o Chrome maximizado ou F11, no monitor principal, com zoom de 100%. O recorte dinâmico procura duas margens pretas no tamanho do campo de 15 por 11 SQMs. Se não conseguir confirmar as margens, não gera nova captura de campo nem movimenta. F8 termina a captura, P pausa a caçada. Salvar campo guarda apenas a área delimitada e registra QUADRO SALVO com as contagens da mesma imagem. Confira o PNG antes de compartilhá-lo. A atualização não apaga ou altera capturas antigas.
+
+O modo com cliques e movimento é experimental. As decisões consideram as quatro direções, a aproximação de itens, os inimigos, saídas próximas e alguns indícios visuais de terreno. Após três tentativas sem mudança suficiente na imagem, a direção recebe um bloqueio temporário. O teste de habilidade compara o estado visual da caixa com o botão OK e para em caso de ambiguidade. O modo de diagnóstico não ativa essa caixa. A captura não implementa desvio de magias nem garante sobrevivência. Evite execução desassistida.
+
+Validação em Linux com prints e simulação. Janela marcada no level up e imobilidade foram simuladas. O funcionamento no Windows em tempo real ainda precisa de teste. Testes do núcleo na instalação podem ser executados com .venv\Scripts\python.exe -m unittest discover -s tests -v

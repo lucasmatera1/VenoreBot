@@ -1,0 +1,20 @@
+# VenoreBot - NUNCA subir dados pessoais, logins, perfis, capturas ou ambientes locais!
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.chrome_profile/
+profiles/
+config.json
+capturas/
+logs/
+reports/
+work/
+tessdata/
+correcao/
+.serena/
+.update_backup/
+backup_*/
+*.zip
+*.log
+*.tmp

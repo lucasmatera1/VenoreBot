@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "coordinates": "Pixels no campo recortado, antes de normalizar; centro aproximado do sprite",
+  "annotation_method": "Inspeção visual das duas capturas originais; tolerância de 12 pixels. Corpus usado no desenvolvimento, não holdout.",
+  "frames": [
+    {"file": "capturas/Campo_20261220_012105_913016.png", "origin": "real-screenshot", "player": [470, 345], "tolerance_px": 12},
+    {"file": "capturas/Campo_20261220_014117_957416.png", "origin": "real-screenshot", "player": [470, 345], "tolerance_px": 12}
+  ]
+}

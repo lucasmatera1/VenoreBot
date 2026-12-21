@@ -480,19 +480,25 @@ class BrowserBackend:
                     const vw = window.innerWidth || 1, vh = window.innerHeight || 1;
                     const out = [];
                     const seen = new Set();
-                    const vocExact = new Set(['sorcerer', 'master sorcerer', 'druid', 'elder druid', 'paladin', 'royal paladin', 'knight', 'elite knight', 'assassin', 'monk']);
+                    const vocExact = new Set([
+                        'sorcerer', 'master sorcerer', 'druid', 'elder druid',
+                        'paladin', 'royal paladin', 'knight', 'elite knight',
+                        'assassin', 'monk', 'exalted monk'
+                    ]);
+                    const vocPrefixRe = /^(?:(?:master|elder|royal|elite|exalted)\\s+)?(?:sorcerer|druid|paladin|knight|assassin|monk)(?:\\s+(?:lv\\.?|lvl\\.?|nivel)?\\s*\\d+)?$/;
                     const footerRe = /\\([a-z]+(?:\\s+[a-z]+)?\\)/;
                     const nodes = document.querySelectorAll('div, span, p, button, li, h1, h2, h3');
                     for (const el of nodes) {
                         if (el.offsetParent === null) continue;
                         const r = el.getBoundingClientRect();
-                        if (r.width < 12 || r.height < 8 || r.height > 64) continue;
+                        if (r.width < 12 || r.height < 8 || r.height > 84) continue;
                         if (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) continue;
-                        if (el.tagName !== 'BUTTON' && el.children.length > 2) continue;
+                        const isLeftCol = (r.left < vw * 0.45);
+                        if (el.tagName !== 'BUTTON' && el.children.length > (isLeftCol ? 4 : 2)) continue;
                         const txt = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
                         if (!txt || txt.length > 60) continue;
                         const n = norm(txt);
-                        const keep = vocExact.has(n) || footerRe.test(n) || n === 'comecar cacada' || n === 'fechar';
+                        const keep = vocExact.has(n) || (isLeftCol && vocPrefixRe.test(n)) || footerRe.test(n) || n === 'comecar cacada' || n === 'fechar';
                         if (!keep) continue;
                         const key = `${n}|${Math.round(r.left / 6)}|${Math.round(r.top / 6)}`;
                         if (seen.has(key)) continue;

@@ -244,7 +244,53 @@ class AccountPane(tk.Frame):
         self.kpi_session = tk.StringVar(value="0 partidas · 0 vit · 0 mortes")
         self.kpi_perf = tk.StringVar(value="FPS — · 0 ms")
 
+        # Thread-safe live config snapshot so changing Hunt, Mode, Vocation or checkboxes
+        # applies immediately while running (no need to Stop & Restart Chrome).
+        self._prefs_lock = threading.Lock()
+        self._live_prefs = {}
+        self._snapshot_live_prefs()
+        for _var in (
+            self.hunt,
+            self.vocation,
+            self.mode,
+            self.runs,
+            self.deaths,
+            self.resume,
+            self.auto_buy_blessings,
+            self.auto_forge_dust,
+        ):
+            _var.trace_add("write", lambda *_a: self._snapshot_live_prefs())
+
         self._build_ui()
+
+    def _snapshot_live_prefs(self):
+        try:
+            runs_val = max(1, int(self.runs.get()))
+        except Exception:
+            runs_val = 10
+        try:
+            deaths_val = max(1, int(self.deaths.get()))
+        except Exception:
+            deaths_val = 1
+        snap = {
+            "hunt": str(self.hunt.get()),
+            "vocation": str(self.vocation.get()),
+            "mode": str(self.mode.get()),
+            "max_runs": runs_val,
+            "max_deaths": deaths_val,
+            "resume_active": bool(self.resume.get()),
+            "auto_buy_blessings": bool(self.auto_buy_blessings.get()),
+            "auto_forge_dust": bool(self.auto_forge_dust.get()),
+        }
+        with self._prefs_lock:
+            self._live_prefs = snap
+
+    def _read_live_prefs(self):
+        lock = getattr(self, "_prefs_lock", None)
+        if lock is not None:
+            with lock:
+                return dict(getattr(self, "_live_prefs", {}))
+        return {}
 
     def display_name(self):
         name = self.char_name.get().strip()
@@ -848,8 +894,15 @@ class AccountPane(tk.Frame):
             last_unknown_ocr = 0.0
             last_wait_log = ""
             last_wait_at = 0.0
-            vocation_var = getattr(self, "vocation", None)
-            last_ui_vocation = vocation_var.get() if vocation_var is not None else ctrl.vocation
+            init_prefs = self._read_live_prefs() if hasattr(self, "_read_live_prefs") else {}
+            last_ui_vocation = init_prefs.get("vocation", ctrl.vocation)
+            last_ui_hunt = init_prefs.get("hunt", ctrl.hunt)
+            last_ui_mode = init_prefs.get("mode", "bestiario" if ctrl.bestiary_campaign is not None else ("cacada" if live else "diagnostico"))
+            last_ui_runs = init_prefs.get("max_runs", ctrl.max_runs)
+            last_ui_deaths = init_prefs.get("max_deaths", ctrl.max_deaths)
+            last_ui_resume = init_prefs.get("resume_active", ctrl.resume_active)
+            last_ui_bless = init_prefs.get("auto_buy_blessings", ctrl.auto_buy_blessings)
+            last_ui_forge = init_prefs.get("auto_forge_dust", ctrl.auto_forge_dust)
             last_dash_at = -100.0
             DASH_COOLDOWN_S = 8.0
             hunt_started_at = None
@@ -1002,15 +1055,85 @@ class AccountPane(tk.Frame):
                                 my_char_name = detected_name
                                 self.send("char_name", detected_name)
 
-                        # Allow live vocation adjustment from the UI dropdown without closing Chrome.
-                        if vocation_var is not None:
-                            cur_ui_voc = vocation_var.get()
+                        # Hot-reload Hunt, Mode, Vocation & toggles live without closing Chrome or restarting.
+                        cur_prefs = self._read_live_prefs() if hasattr(self, "_read_live_prefs") else {}
+                        if cur_prefs:
+                            prefs_changed = False
+                            cur_ui_voc = cur_prefs.get("vocation", last_ui_vocation)
                             if cur_ui_voc != last_ui_vocation:
                                 last_ui_vocation = cur_ui_voc
                                 ctrl.vocation = cur_ui_voc
                                 ctrl.phase = ""
                                 ctrl.voc_waits = 0
+                                if not ctrl.in_run:
+                                    ctrl.verified_vocation = None
+                                    ctrl.vocation_selected = False
+                                    ctrl.protected = False
+                                prefs_changed = True
                                 self.send("log", f"CONFIG | Vocação atualizada ao vivo para: {cur_ui_voc}")
+
+                            cur_ui_hunt = cur_prefs.get("hunt", last_ui_hunt)
+                            if cur_ui_hunt and cur_ui_hunt != last_ui_hunt:
+                                last_ui_hunt = cur_ui_hunt
+                                ctrl.hunt = cur_ui_hunt
+                                last_hunt_name = cur_ui_hunt
+                                last_bestiary_summary = ""
+                                if ctrl.bestiary_campaign is not None:
+                                    ctrl.bestiary_campaign = BestiaryCampaign(HUNTS, cur_ui_hunt, confirmations=2, min_hunt_seconds=360.0)
+                                if not ctrl.in_run:
+                                    ctrl.phase = ""
+                                    ctrl.hunt_waits = 0
+                                prefs_changed = True
+                                self.send("log", f"CONFIG | Hunt atualizada ao vivo para: {cur_ui_hunt}")
+
+                            cur_ui_mode = cur_prefs.get("mode", last_ui_mode)
+                            if cur_ui_mode != last_ui_mode:
+                                last_ui_mode = cur_ui_mode
+                                live = cur_ui_mode in ("cacada", "bestiario")
+                                move = live
+                                if cur_ui_mode == "bestiario":
+                                    ctrl.bestiary_campaign = BestiaryCampaign(HUNTS, ctrl.hunt, confirmations=2, min_hunt_seconds=360.0)
+                                else:
+                                    ctrl.bestiary_campaign = None
+                                    last_bestiary_summary = ""
+                                    self.send("bestiary", {"label": "—", "pct": 0})
+                                if not live:
+                                    release_bg_keys()
+                                prefs_changed = True
+                                mode_labels = {"diagnostico": "Diagnóstico", "cacada": "Caçada Autônoma", "bestiario": "Zerando Bestiário"}
+                                self.send("log", f"CONFIG | Modo atualizado ao vivo para: {mode_labels.get(cur_ui_mode, cur_ui_mode)}")
+
+                            if cur_prefs.get("max_runs", last_ui_runs) != last_ui_runs:
+                                last_ui_runs = cur_prefs["max_runs"]
+                                ctrl.max_runs = last_ui_runs
+                                prefs_changed = True
+                            if cur_prefs.get("max_deaths", last_ui_deaths) != last_ui_deaths:
+                                last_ui_deaths = cur_prefs["max_deaths"]
+                                ctrl.max_deaths = last_ui_deaths
+                                prefs_changed = True
+                            if cur_prefs.get("resume_active", last_ui_resume) != last_ui_resume:
+                                last_ui_resume = cur_prefs["resume_active"]
+                                ctrl.resume_active = last_ui_resume
+                                prefs_changed = True
+                            if cur_prefs.get("auto_buy_blessings", last_ui_bless) != last_ui_bless:
+                                last_ui_bless = cur_prefs["auto_buy_blessings"]
+                                ctrl.auto_buy_blessings = last_ui_bless
+                                prefs_changed = True
+                            if cur_prefs.get("auto_forge_dust", last_ui_forge) != last_ui_forge:
+                                last_ui_forge = cur_prefs["auto_forge_dust"]
+                                ctrl.auto_forge_dust = last_ui_forge
+                                prefs_changed = True
+                            if prefs_changed:
+                                save_cfg({
+                                    "hunt": last_ui_hunt,
+                                    "vocation": last_ui_vocation,
+                                    "mode": last_ui_mode,
+                                    "max_runs": last_ui_runs,
+                                    "max_deaths": last_ui_deaths,
+                                    "resume_active": last_ui_resume,
+                                    "auto_buy_blessings": last_ui_bless,
+                                    "auto_forge_dust": last_ui_forge,
+                                }, profile=profile)
 
                         boss_rec = getattr(self, "boss_rec", None)
                         boss_recording = bool(boss_rec is not None and boss_rec.active)
@@ -1222,6 +1345,7 @@ class AccountPane(tk.Frame):
                                 last_party_sync = time.monotonic()
                             action = ctrl.decide(screen)
                             if ctrl.hunt != last_hunt_name:
+                                last_ui_hunt = ctrl.hunt
                                 self.send("hunt", ctrl.hunt)
                                 self.send("log", f"BESTIARIO | Avançando para próxima hunt: {ctrl.hunt}")
                                 last_hunt_name = ctrl.hunt

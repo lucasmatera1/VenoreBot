@@ -258,7 +258,15 @@ class Controller:
                         self.voc_waits+=1
                         return wait(f"Aguardando confirmacao {base_title} no rodape")
                     self.phase=""; self.voc_waits=0
-                tab=screen.find(active_voc,(0,.02,.40,.70),True) or screen.find(base,(0,.02,.40,.70),True)
+                tab=screen.find(active_voc,(0,.02,.44,.82),True) or screen.find(base,(0,.02,.44,.82),True)
+                if not tab:
+                    for line in screen.lines:
+                        lx,ly=line.center
+                        if not (0<=lx<=.44 and .06<=ly<=.80): continue
+                        ln=norm(line.text)
+                        if "(" in ln: continue
+                        if ln.startswith(active_voc) or ln.startswith(base):
+                            tab=line; break
                 if tab: self.phase="hunt_vocation"; self.voc_waits=0
                 return click(tab,f"Selecionar {base_title}")
             self.voc_waits=0

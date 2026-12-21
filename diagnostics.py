@@ -14,7 +14,7 @@ from PIL import Image
 from vision import field_from_file, measure
 from route import choose_dash, options
 
-VERSION = "2.0"
+VERSION = "2.1"
 ROOT = Path(__file__).resolve().parent
 
 

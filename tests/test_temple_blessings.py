@@ -549,6 +549,23 @@ class TempleBlessingsTests(unittest.TestCase):
         self.assertIn("fechar templo", act.reason.lower())
         self.assertTrue(ctrl.protected)
 
+    def test_hunts_finds_druid_tab_with_level_suffix_and_lower_y(self):
+        ctrl = Controller(hunt="Dragon Lair", vocation="Elder Druid", self_heal=True)
+        ctrl.protected = True
+        ctrl.verified_vocation = "elder druid"
+        hunts_screen = Frame(State.HUNTS, [
+            Line("Porto de Venore", 0.50, 0.14),
+            Line("Sorcerer Lv 50", 0.18, 0.25),
+            Line("Elder Druid Lv 32", 0.18, 0.74),
+            Line("Hero (Sorcerer)", 0.24, 0.87),
+            Line("Dragon Lair", 0.32, 0.45),
+            Line("Comecar Cacada", 0.65, 0.86),
+        ], "DOM")
+        act = ctrl.decide(hunts_screen)
+        self.assertEqual(act.kind, "click")
+        self.assertIn("selecionar druid", act.reason.lower())
+        self.assertAlmostEqual(act.target[1], 0.74, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

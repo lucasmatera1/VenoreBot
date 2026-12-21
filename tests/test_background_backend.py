@@ -196,6 +196,71 @@ class BackgroundBackendTests(unittest.TestCase):
         paused_msgs = [payload for kind, payload in events if kind == "paused"]
         self.assertTrue(any("navegador mantido aberto" in m for m in paused_msgs))
 
+    def test_live_hot_reload_updates_hunt_and_mode_without_restart(self):
+        import threading
+        from types import SimpleNamespace
+        import app
+        from bestiary import BestiaryCampaign
+        from core import Controller, State
+        from painel import Frame
+
+        stop_ev = threading.Event()
+        events = []
+        live_prefs = {
+            "hunt": "Rookgaard",
+            "vocation": "Qualquer (ativa)",
+            "mode": "bestiario",
+            "max_runs": 10,
+            "max_deaths": 1,
+            "resume_active": True,
+            "auto_buy_blessings": True,
+            "auto_forge_dust": True,
+        }
+        frame_count = {"n": 0}
+
+        def grab_rgb():
+            frame_count["n"] += 1
+            if frame_count["n"] == 2:
+                # Simulate user changing Hunt and Mode live while running!
+                live_prefs["hunt"] = "Dragon Lair"
+                live_prefs["mode"] = "cacada"
+            elif frame_count["n"] >= 3:
+                stop_ev.set()
+            return np.zeros((724, 986, 3), dtype=np.uint8)
+
+        receiver = SimpleNamespace(
+            stop=stop_ev,
+            paused=threading.Event(),
+            send=lambda k, v: events.append((k, v)),
+            cfg=dict(app.CFG),
+            _read_live_prefs=lambda: dict(live_prefs),
+        )
+        fake_backend = Mock()
+        fake_backend.__enter__ = Mock(return_value=fake_backend)
+        fake_backend.__exit__ = Mock(return_value=False)
+        fake_backend.is_open.return_value = True
+        fake_backend.grab_rgb.side_effect = grab_rgb
+        fake_backend.read_char_name_dom.return_value = ""
+        fake_backend.dismiss_patch_notes.return_value = False
+        fake_backend.close_any_modal_dom.return_value = False
+
+        camp = BestiaryCampaign(app.HUNTS, "Rookgaard")
+        ctrl = Controller("Rookgaard", 10, 1, bestiary_campaign=camp, self_heal=True)
+        screen = Frame(State.UNKNOWN, [], "visual")
+
+        with patch("app.BrowserBackend", return_value=fake_backend), \
+             patch("app.emergency", return_value=False), \
+             patch("app.check_tesseract"), \
+             patch("app.save_cfg"), \
+             patch("app.analyze", return_value=screen):
+            app.App.loop(receiver, ctrl, True, True, background=True)
+
+        self.assertEqual(ctrl.hunt, "Dragon Lair")
+        self.assertIsNone(ctrl.bestiary_campaign)
+        logs = [v for k, v in events if k == "log"]
+        self.assertTrue(any("Hunt atualizada ao vivo para: Dragon Lair" in m for m in logs))
+        self.assertTrue(any("Modo atualizado ao vivo para: Caçada Autônoma" in m for m in logs))
+
 
 if __name__ == "__main__":
     unittest.main()

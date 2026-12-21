@@ -150,6 +150,10 @@ class BackgroundBackendTests(unittest.TestCase):
         self.assertTrue(backend.close_any_modal_dom())
         fake_page.keyboard.press.assert_called_once_with("Escape")
 
+        # select_hunts_vocation_dom clicks the matching Personagens card directly in DOM
+        fake_page.evaluate.return_value = True
+        self.assertTrue(backend.select_hunts_vocation_dom("Paladin"))
+
     def test_background_loop_pauses_instead_of_closing_chrome_on_stop(self):
         import threading
         from types import SimpleNamespace

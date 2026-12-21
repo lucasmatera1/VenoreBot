@@ -487,18 +487,18 @@ class BrowserBackend:
                     ]);
                     const vocPrefixRe = /^(?:(?:master|elder|royal|elite|exalted)\\s+)?(?:sorcerer|druid|paladin|knight|assassin|monk)(?:\\s+(?:lv\\.?|lvl\\.?|nivel)?\\s*\\d+)?$/;
                     const footerRe = /\\([a-z]+(?:\\s+[a-z]+)?\\)/;
-                    const nodes = document.querySelectorAll('div, span, p, button, li, h1, h2, h3');
+                    const nodes = document.querySelectorAll('div, span, p, button, li, h1, h2, h3, strong, b, label, a');
                     for (const el of nodes) {
                         if (el.offsetParent === null) continue;
                         const r = el.getBoundingClientRect();
-                        if (r.width < 12 || r.height < 8 || r.height > 84) continue;
+                        if (r.width < 12 || r.height < 8 || r.height > 96) continue;
                         if (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) continue;
-                        const isLeftCol = (r.left < vw * 0.45);
-                        if (el.tagName !== 'BUTTON' && el.children.length > (isLeftCol ? 4 : 2)) continue;
+                        const isLeftCol = (r.left < vw * 0.45 && r.top > vh * 0.10 && r.bottom < vh * 0.84);
+                        if (el.tagName !== 'BUTTON' && el.children.length > (isLeftCol ? 5 : 2)) continue;
                         const txt = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
                         if (!txt || txt.length > 60) continue;
                         const n = norm(txt);
-                        const keep = vocExact.has(n) || (isLeftCol && vocPrefixRe.test(n)) || footerRe.test(n) || n === 'comecar cacada' || n === 'fechar';
+                        const keep = vocExact.has(n) || (isLeftCol && !n.includes('(') && vocPrefixRe.test(n)) || footerRe.test(n) || n === 'comecar cacada' || n === 'fechar';
                         if (!keep) continue;
                         const key = `${n}|${Math.round(r.left / 6)}|${Math.round(r.top / 6)}`;
                         if (seen.has(key)) continue;
@@ -511,6 +511,75 @@ class BrowserBackend:
             return list(raw or [])
         except Exception:
             return []
+
+    def select_hunts_vocation_dom(self, vocation_name):
+        """Directly click the matching character card in the left 'Personagens' panel of Porto de Venore (<2ms)."""
+        if not self.is_open() or not vocation_name:
+            return False
+        self.release_keys()
+        try:
+            return bool(
+                self._page.evaluate(
+                    """(targetRaw) => {
+                        const norm = s => (s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().trim();
+                        const target = norm(targetRaw);
+                        const base = target.replace(/^(master|elder|royal|elite|exalted)\\s+/, '');
+                        const vw = window.innerWidth || 1, vh = window.innerHeight || 1;
+                        const matchVoc = (n) => {
+                            if (!n || n.includes('(')) return false;
+                            for (const v of [target, base]) {
+                                if (!v) continue;
+                                if (n === v) return true;
+                                if (new RegExp('^' + v.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&') + '(?:\\\\s+(?:nivel|lv\\\\.?|lvl\\\\.?)\\\\s*\\\\d+|\\\\s+\\\\d+)?$').test(n)) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        };
+                        // Prefer cards inside the 'Personagens' panel on the left side of Porto de Venore.
+                        let panel = null;
+                        for (const el of document.querySelectorAll('div, span, h1, h2, h3, header')) {
+                            if (el.offsetParent === null) continue;
+                            if (norm(el.textContent) === 'personagens') {
+                                const r = el.getBoundingClientRect();
+                                if (r.left < vw * 0.42 && r.top < vh * 0.40) {
+                                    let p = el.parentElement;
+                                    for (let i = 0; i < 4 && p; i++) {
+                                        const pr = p.getBoundingClientRect();
+                                        if (pr.height >= 140 && pr.width >= 90 && pr.width <= vw * 0.35) {
+                                            panel = p;
+                                            break;
+                                        }
+                                        p = p.parentElement;
+                                    }
+                                    if (panel) break;
+                                }
+                            }
+                        }
+                        const scope = panel || document;
+                        const candidates = Array.from(scope.querySelectorAll('button, div, li, span, strong, b, a')).filter(el => el.offsetParent !== null);
+                        // Pick the best clickable card (prefer BUTTON or smallest matching container in left column).
+                        let best = null;
+                        for (const el of candidates) {
+                            const r = el.getBoundingClientRect();
+                            if (r.width < 20 || r.height < 12 || r.height > 96) continue;
+                            if (r.left > vw * 0.42 || r.top < vh * 0.12 || r.bottom > vh * 0.84) continue;
+                            const n = norm((el.innerText || el.textContent || '').replace(/\\s+/g, ' '));
+                            if (!matchVoc(n)) continue;
+                            if (el.tagName === 'BUTTON' || !best || r.height > best.r.height) {
+                                best = { el, r };
+                                if (el.tagName === 'BUTTON') break;
+                            }
+                        }
+                        if (!best) return false;
+                        best.el.click();
+                        return true;
+                    }""",
+                    vocation_name,
+                )
+            )
+        except Exception:
+            return False
 
     def close_any_modal_dom(self):
         """Safely close any stray non-combat modal (Hunts, Temple, Forge, Notices) to recover back to MAIN."""

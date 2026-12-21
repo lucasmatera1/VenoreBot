@@ -566,6 +566,26 @@ class TempleBlessingsTests(unittest.TestCase):
         self.assertIn("selecionar druid", act.reason.lower())
         self.assertAlmostEqual(act.target[1], 0.74, places=2)
 
+    def test_hunts_selects_paladin_card_not_knight_when_char_name_starts_with_paladin(self):
+        ctrl = Controller(hunt="Rookgaard", vocation="Paladin", self_heal=True)
+        ctrl.protected = True
+        ctrl.verified_vocation = "paladin"
+        hunts_screen = Frame(State.HUNTS, [
+            Line("Porto de Venore", 0.50, 0.24),
+            Line("Paladin Hero", 0.22, 0.25),  # char name starting with 'Paladin' must NOT fool vocation tab match!
+            Line("Knight Nível 6", 0.23, 0.27),
+            Line("Sorcerer Nível 1", 0.23, 0.31),
+            Line("Paladin Nível 13", 0.23, 0.35),
+            Line("Paladin Hero (Knight)", 0.32, 0.86),
+            Line("Rookgaard", 0.32, 0.36),
+            Line("Rookgaard", 0.53, 0.40),
+            Line("Comecar Cacada", 0.65, 0.86),
+        ], "DOM")
+        act = ctrl.decide(hunts_screen)
+        self.assertEqual(act.kind, "click")
+        self.assertIn("selecionar paladin", act.reason.lower())
+        self.assertAlmostEqual(act.target[1], 0.35, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

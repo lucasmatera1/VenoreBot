@@ -262,10 +262,10 @@ class Controller:
                 if not tab:
                     for line in screen.lines:
                         lx,ly=line.center
-                        if not (0<=lx<=.44 and .06<=ly<=.80): continue
+                        if not (0<=lx<=.44 and .06<=ly<=.82): continue
                         ln=norm(line.text)
                         if "(" in ln: continue
-                        if ln.startswith(active_voc) or ln.startswith(base):
+                        if any(re.match(rf"^{re.escape(v)}(?:\s+(?:nivel|lv\.?|lvl\.?)\s*\d+|\s+\d+)?$", ln) for v in (active_voc, base) if v):
                             tab=line; break
                 if tab: self.phase="hunt_vocation"; self.voc_waits=0
                 return click(tab,f"Selecionar {base_title}")

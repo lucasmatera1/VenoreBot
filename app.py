@@ -1440,6 +1440,15 @@ class AccountPane(tk.Frame):
                                     self.send("log", "PAROU | " + reason)
                                     done_msg = "Parou | " + reason
                                     break
+                            elif action.kind == "wait" and state == State.HUNTS and browser is not None and "selecionar " in action.reason.lower():
+                                target_voc = ctrl.verified_vocation or ctrl.vocation
+                                if browser.select_hunts_vocation_dom(target_voc):
+                                    ctrl.phase = "hunt_vocation"
+                                    ctrl.voc_waits = 0
+                                    self.send("log", f"CLICK | Selecionar {target_voc} em Personagens (DOM)")
+                                    if self.stop.wait(click_wait):
+                                        break
+                                    continue
                             elif action.kind == "wait" and state == State.HUNTS and browser is not None and "nao localizada" in action.reason:
                                 if browser.scroll_hunt_into_view(ctrl.hunt):
                                     self.send("log", f"HUNTS | Rolando lista para exibir {ctrl.hunt}")

@@ -115,6 +115,7 @@ def play_alert():
 
 def check_tesseract(cfg):
     import pytesseract
+    import urllib.request
     from vision import local_tessdata_dir
 
     candidates = [
@@ -134,8 +135,27 @@ def check_tesseract(cfg):
         if "por" in langs:
             return
     langs = pytesseract.get_languages(config="")
-    if "por" not in langs:
-        raise RuntimeError("Tesseract sem idioma por. Execute INSTALAR.bat ou instale por.traineddata.")
+    if "por" in langs:
+        return
+    # Auto-heal: download official por.traineddata into local VenoreBot/tessdata/ (no Admin required!)
+    td_dir = ROOT / "tessdata"
+    td_file = td_dir / "por.traineddata"
+    try:
+        td_dir.mkdir(parents=True, exist_ok=True)
+        url = "https://github.com/tesseract-ocr/tessdata_fast/raw/main/por.traineddata"
+        req = urllib.request.Request(url, headers={"User-Agent": f"VenoreBot/{VERSION}"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = resp.read()
+        if len(data) > 100_000:
+            tmp = td_file.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, td_file)
+            langs2 = pytesseract.get_languages(config=f'--tessdata-dir "{td_dir}"')
+            if "por" in langs2:
+                return
+    except Exception:
+        pass
+    raise RuntimeError("Tesseract sem idioma por. Execute INSTALAR.bat ou instale por.traineddata.")
 
 
 def ready_for_step(before, mon, cap, stop):

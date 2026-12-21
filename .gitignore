@@ -16,5 +16,6 @@ correcao/
 .update_backup/
 backup_*/
 *.zip
+*.sha256
 *.log
 *.tmp

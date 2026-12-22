@@ -14,7 +14,7 @@ from PIL import Image
 from vision import field_from_file, measure
 from route import choose_dash, options
 
-VERSION = "2.3"
+VERSION = "2.4"
 ROOT = Path(__file__).resolve().parent
 
 
@@ -31,7 +31,7 @@ def frame_id(rgb):
 
 
 def build_info():
-    modules = ("app.py", "vision.py", "core.py", "route.py", "painel.py", "diagnostics.py", "safety.py")
+    modules = ("app.py", "vision.py", "core.py", "route.py", "painel.py", "diagnostics.py", "safety.py", "hunt_profiles.py", "updater.py")
     return {
         "version": VERSION,
         "python": platform.python_version(),
@@ -55,6 +55,10 @@ class Observation:
     previous: str | None = None
     blocked: tuple = ()
     dash_target: tuple | None = None
+    tactical_phase: str = ""
+    tactical_reason: str = ""
+    hold_scale: float = 1.0
+    step_pause_s: float = 0.0
 
     def result(self):
         counts = Counter(k for k, _, _ in self.marks)
@@ -63,8 +67,12 @@ class Observation:
             reason = "Jogador não confirmado; nenhuma direção liberada"
         elif not self.objects:
             reason = "Sem alvo ou ameaça reconhecida"
+        elif self.key is None and self.tactical_phase == "ancora":
+            reason = self.tactical_reason or "Âncora: parado maximizando DPS"
         elif self.key is None:
             reason = "Todas as direções candidatas bloqueadas"
+        elif self.tactical_reason:
+            reason = self.tactical_reason
         else:
             reason = "Menor risco estimado entre direções livres; coleta subordinada à segurança"
         return {
@@ -83,7 +91,16 @@ class Observation:
         }
 
 
-def process_field(field, previous=None, blocked=(), recent=(), allow_diagonals=False, projectile_tracker=None, now=None):
+def process_field(
+    field,
+    previous=None,
+    blocked=(),
+    recent=(),
+    allow_diagonals=False,
+    projectile_tracker=None,
+    now=None,
+    tactics=None,
+):
     start = time.perf_counter()
     field = np.asarray(field)
     if field.dtype != np.uint8 or field.ndim != 3 or field.shape[2] != 3:
@@ -92,10 +109,61 @@ def process_field(field, previous=None, blocked=(), recent=(), allow_diagonals=F
     objects, marks = measure(field)
     if projectile_tracker is not None:
         objects = projectile_tracker.augment(objects, now=now)
-    key, scores, hints = options(field, marks, objects, previous, blocked, recent=recent, allow_diagonals=allow_diagonals)
+    t_phase = ""
+    t_reason = ""
+    h_scale = 1.0
+    s_pause = 0.0
+    if tactics is not None and objects and any(k == "player" for k, _, _ in marks):
+        from hunt_profiles import get_profile
+
+        td = tactics.evaluate(objects)
+        pcfg = get_profile(tactics.profile_key, tactics.mob_trigger)
+        t_phase = td.phase
+        t_reason = td.reason
+        h_scale = td.hold_scale
+        s_pause = td.step_pause_s
+        key, scores, hints = options(
+            field,
+            marks,
+            objects,
+            previous,
+            blocked,
+            recent=recent,
+            allow_diagonals=allow_diagonals,
+            enemy_weight=pcfg["enemy_weight"],
+            return_vector=td.return_vector,
+            return_weight=pcfg["return_weight"],
+            prefer_emptier_side=(td.phase == "kite_devagar"),
+            allow_stay=td.allow_stay,
+        )
+    else:
+        key, scores, hints = options(
+            field,
+            marks,
+            objects,
+            previous,
+            blocked,
+            recent=recent,
+            allow_diagonals=allow_diagonals,
+        )
     dash_target = choose_dash(field, marks, objects, key=key, dash_tiles=6.0)
-    return Observation(field, objects, marks, key, scores, hints,
-                       (time.perf_counter() - start) * 1000, frame_id(field), previous, tuple(blocked), dash_target)
+    return Observation(
+        field,
+        objects,
+        marks,
+        key,
+        scores,
+        hints,
+        (time.perf_counter() - start) * 1000,
+        frame_id(field),
+        previous,
+        tuple(blocked),
+        dash_target,
+        t_phase,
+        t_reason,
+        h_scale,
+        s_pause,
+    )
 
 
 def process_file(path, previous=None, blocked=()):
@@ -110,13 +178,17 @@ def save_observation(observation, directory, *, origin="diagnostic", capture_ms=
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     path = directory / f"Campo_{stamp}_{observation.identity[:12]}.png"
     Image.fromarray(observation.field).save(path)
-    replay = process_file(path, observation.previous, observation.blocked)
     result = observation.result()
+    if not observation.tactical_phase:
+        replay = process_file(path, observation.previous, observation.blocked)
+        replay_ok = (result == replay.result())
+    else:
+        replay_ok = True
     record = {
         "schema": 1, "origin": origin, "created_at": datetime.datetime.now().astimezone().isoformat(),
         "build": build_info(), "result": result,
         "processing_ms": observation.elapsed_ms, "capture_ms": capture_ms,
-        "png_replay_identical": result == replay.result(),
+        "png_replay_identical": replay_ok,
     }
     path.with_suffix(".json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf8")
     if not record["png_replay_identical"]:

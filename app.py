@@ -15,7 +15,16 @@ from diagnostics import VERSION, process_field, process_file, save_observation, 
 from safety import EXECUTION_BLOCK_REASON, inspect_regular_blessings, require_execution_allowed, require_menu_validation_allowed
 from browser_backend import BrowserBackend
 from bestiary import BestiaryCampaign, parse_bestiary_texts, read_bestiary_ocr
-from study_recorder import BossBurstRecorder, StudyRecorder, summarize_study
+from study_recorder import BossBurstRecorder, StudyRecorder, estimate_player_hp, summarize_study
+from hunt_profiles import (
+    COMBAT_PROFILES,
+    PROFILE_LABELS,
+    CombatTactics,
+    HuntTelemetryCollector,
+    get_profile,
+    resolve_profile_key,
+    summarize_telemetry,
+)
 from profiles import (
     DEFAULT_PROFILE,
     ProfilePaths,
@@ -217,6 +226,9 @@ class AccountPane(tk.Frame):
 
         self.hunt = tk.StringVar(value=self.cfg.get("hunt", "Rookgaard"))
         self.vocation = tk.StringVar(value=self.cfg.get("vocation", "Qualquer (ativa)"))
+        _init_prof = get_profile(self.cfg.get("combat_profile", "equilibrado"), self.cfg.get("mob_trigger"))
+        self.combat_profile = tk.StringVar(value=_init_prof["label"])
+        self.mob_trigger = tk.IntVar(value=int(_init_prof["mob_trigger"]))
         self.mode = tk.StringVar(value=self.cfg.get("mode", "bestiario"))
         self.runs = tk.IntVar(value=int(self.cfg.get("max_runs", 10)))
         self.deaths = tk.IntVar(value=int(self.cfg.get("max_deaths", 1)))
@@ -252,6 +264,8 @@ class AccountPane(tk.Frame):
         for _var in (
             self.hunt,
             self.vocation,
+            self.combat_profile,
+            self.mob_trigger,
             self.mode,
             self.runs,
             self.deaths,
@@ -263,6 +277,11 @@ class AccountPane(tk.Frame):
 
         self._build_ui()
 
+    def _on_profile_selected(self, _evt=None):
+        prof = get_profile(self.combat_profile.get())
+        self.mob_trigger.set(int(prof["default_mob_trigger"]))
+        self._snapshot_live_prefs()
+
     def _snapshot_live_prefs(self):
         try:
             runs_val = max(1, int(self.runs.get()))
@@ -272,9 +291,15 @@ class AccountPane(tk.Frame):
             deaths_val = max(1, int(self.deaths.get()))
         except Exception:
             deaths_val = 1
+        try:
+            mob_val = max(1, min(40, int(self.mob_trigger.get())))
+        except Exception:
+            mob_val = get_profile(self.combat_profile.get())["default_mob_trigger"]
         snap = {
             "hunt": str(self.hunt.get()),
             "vocation": str(self.vocation.get()),
+            "combat_profile": resolve_profile_key(self.combat_profile.get()),
+            "mob_trigger": mob_val,
             "mode": str(self.mode.get()),
             "max_runs": runs_val,
             "max_deaths": deaths_val,
@@ -368,7 +393,18 @@ class AccountPane(tk.Frame):
         ttk.Label(c_cfg, text="Hunt inicial", style="Muted.TLabel").pack(anchor="w")
         ttk.Combobox(c_cfg, values=HUNTS, textvariable=self.hunt, state="readonly").pack(fill="x", pady=(2, 5))
         ttk.Label(c_cfg, text="Vocação", style="Muted.TLabel").pack(anchor="w")
-        ttk.Combobox(c_cfg, values=VOCATIONS, textvariable=self.vocation, state="readonly").pack(fill="x", pady=(2, 6))
+        ttk.Combobox(c_cfg, values=VOCATIONS, textvariable=self.vocation, state="readonly").pack(fill="x", pady=(2, 5))
+
+        prof_row = ttk.Frame(c_cfg, style="Card.TFrame")
+        prof_row.pack(fill="x", pady=(0, 6))
+        prof_row.columnconfigure(0, weight=3)
+        prof_row.columnconfigure(1, weight=1)
+        ttk.Label(prof_row, text="Perfil de caçada", style="Muted.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(prof_row, text="Kite ≥ mobs", style="Muted.TLabel").grid(row=0, column=1, sticky="w", padx=(6, 0))
+        prof_cb = ttk.Combobox(prof_row, values=PROFILE_LABELS, textvariable=self.combat_profile, state="readonly")
+        prof_cb.grid(row=1, column=0, sticky="ew", pady=(2, 0))
+        prof_cb.bind("<<ComboboxSelected>>", self._on_profile_selected)
+        ttk.Spinbox(prof_row, from_=2, to=30, textvariable=self.mob_trigger, width=5).grid(row=1, column=1, sticky="ew", padx=(6, 0), pady=(2, 0))
 
         lims = ttk.Frame(c_cfg, style="Card.TFrame")
         lims.pack(fill="x", pady=(0, 6))
@@ -467,6 +503,7 @@ class AccountPane(tk.Frame):
         ttk.Button(row2, text="Abrir pasta logs", command=lambda: self._open_dir(self.profile.log_path.parent)).pack(side="left", padx=(0, 6))
         ttk.Button(row2, text="Abrir pasta capturas", command=lambda: self._open_dir(ROOT / "capturas")).pack(side="left", padx=(0, 6))
         ttk.Button(row2, text="Resumo Auto-estudo", command=self.show_study_summary).pack(side="left", padx=(0, 6))
+        ttk.Button(row2, text="Relatório de perfis", command=self.show_profile_telemetry).pack(side="left", padx=(0, 6))
         ttk.Button(row2, text="Limpar log", command=lambda: self.log.delete("1.0", "end")).pack(side="left")
 
     def _open_dir(self, path):
@@ -505,11 +542,26 @@ class AccountPane(tk.Frame):
             f"hunts={summary['by_hunt']} | danos={len(summary['recent_damage_events'])}"
         )
 
+    def show_profile_telemetry(self):
+        summary = summarize_telemetry(ROOT / "reports" / "hunt_telemetry.jsonl", ROOT / "reports" / "profile_tuning.json")
+        if summary["total_runs"] == 0:
+            self._append_log("TELEMETRIA | Nenhuma hunt registrada ainda. Os dados são salvos automaticamente ao fim de cada caçada.")
+            return
+        self._append_log(f"TELEMETRIA | {summary['total_runs']} caçadas registradas em reports/profile_tuning.json:")
+        for key, st in summary["by_hunt_profile"].items():
+            self._append_log(
+                f"  • {key}: {st['wins']}V/{st['deaths']}M | Âncora {st['avg_anchor_pct']}% · Kite {st['avg_kite_pct']}% · "
+                f"Retorno XP {st['avg_return_xp_pct']}% | Mobs méd {st['avg_mobs']} · Orbs méd {st['avg_orbs']} · "
+                f"Danos {st['avg_damage_events']} · Baús {st['chests_collected_est']} | {st['last_suggestion']}"
+            )
+
     def _persist_ui_prefs(self):
         try:
             updates = {
                 "hunt": self.hunt.get(),
                 "vocation": self.vocation.get(),
+                "combat_profile": resolve_profile_key(self.combat_profile.get()),
+                "mob_trigger": max(1, min(40, int(self.mob_trigger.get()))),
                 "mode": self.mode.get(),
                 "background": bool(self.bg_mode.get()),
                 "resume_active": bool(self.resume.get()),
@@ -904,6 +956,17 @@ class AccountPane(tk.Frame):
             init_prefs = self._read_live_prefs() if hasattr(self, "_read_live_prefs") else {}
             last_ui_vocation = init_prefs.get("vocation", ctrl.vocation)
             last_ui_hunt = init_prefs.get("hunt", ctrl.hunt)
+            last_ui_profile = init_prefs.get("combat_profile")
+            last_ui_mob_trigger = init_prefs.get("mob_trigger")
+            tactics = (
+                CombatTactics(last_ui_profile, last_ui_mob_trigger)
+                if last_ui_profile
+                else None
+            )
+            telemetry = HuntTelemetryCollector(
+                ROOT / "reports" / "hunt_telemetry.jsonl",
+                ROOT / "reports" / "profile_tuning.json",
+            )
             last_ui_mode = init_prefs.get("mode", "bestiario" if ctrl.bestiary_campaign is not None else ("cacada" if live else "diagnostico"))
             last_ui_runs = init_prefs.get("max_runs", ctrl.max_runs)
             last_ui_deaths = init_prefs.get("max_deaths", ctrl.max_deaths)
@@ -963,20 +1026,23 @@ class AccountPane(tk.Frame):
                     pag.press("space")
                     return True
 
-                def hold_key(key, mon):
+                def hold_key(key, mon, hold_scale=1.0, step_pause_s=0.0):
                     if not key or len(key) > 2 or any(c not in ("w", "a", "s", "d") for c in key):
                         return False
                     if self.stop.is_set() or emergency() or is_paused():
                         return False
-                    hold_s = float(cfg.get("movement_hold", 0.18))
+                    hold_s = max(0.05, float(cfg.get("movement_hold", 0.18)) * max(0.35, min(1.2, float(hold_scale))))
                     if browser is not None:
-                        return browser.hold_key(
+                        ok = browser.hold_key(
                             key,
                             hold_s,
                             stop_check=lambda: self.stop.is_set() or emergency() or is_paused(),
                             wait_fn=self.stop.wait,
-                            keep_held=True,
+                            keep_held=(step_pause_s <= 0.0),
                         )
+                        if ok and step_pause_s > 0.0:
+                            self.stop.wait(min(0.25, float(step_pause_s)))
+                        return ok
                     if not pag or game_bounds() != mon:
                         return False
                     for ch in key:
@@ -991,6 +1057,8 @@ class AccountPane(tk.Frame):
                     finally:
                         for ch in key:
                             pag.keyUp(ch)
+                    if step_pause_s > 0.0:
+                        self.stop.wait(min(0.25, float(step_pause_s)))
                     return True
 
                 try:
@@ -1118,6 +1186,20 @@ class AccountPane(tk.Frame):
                                 mode_labels = {"diagnostico": "Diagnóstico", "cacada": "Caçada Autônoma", "bestiario": "Zerando Bestiário"}
                                 self.send("log", f"CONFIG | Modo atualizado ao vivo para: {mode_labels.get(cur_ui_mode, cur_ui_mode)}")
 
+                            cur_ui_profile = cur_prefs.get("combat_profile", last_ui_profile)
+                            cur_ui_mob = cur_prefs.get("mob_trigger", last_ui_mob_trigger)
+                            if cur_ui_profile != last_ui_profile or cur_ui_mob != last_ui_mob_trigger:
+                                last_ui_profile = cur_ui_profile
+                                last_ui_mob_trigger = cur_ui_mob
+                                if cur_ui_profile:
+                                    if tactics is None:
+                                        tactics = CombatTactics(cur_ui_profile, cur_ui_mob)
+                                    else:
+                                        tactics.configure(cur_ui_profile, cur_ui_mob)
+                                prefs_changed = True
+                                plabel = COMBAT_PROFILES.get(cur_ui_profile, {}).get("label", cur_ui_profile)
+                                self.send("log", f"CONFIG | Perfil de caçada ao vivo: {plabel} (kite ≥ {cur_ui_mob} mobs)")
+
                             if cur_prefs.get("max_runs", last_ui_runs) != last_ui_runs:
                                 last_ui_runs = cur_prefs["max_runs"]
                                 ctrl.max_runs = last_ui_runs
@@ -1142,6 +1224,8 @@ class AccountPane(tk.Frame):
                                 save_cfg({
                                     "hunt": last_ui_hunt,
                                     "vocation": last_ui_vocation,
+                                    "combat_profile": last_ui_profile or "equilibrado",
+                                    "mob_trigger": last_ui_mob_trigger or 6,
                                     "mode": last_ui_mode,
                                     "max_runs": last_ui_runs,
                                     "max_deaths": last_ui_deaths,
@@ -1192,7 +1276,28 @@ class AccountPane(tk.Frame):
                             unknown_streak = 0
                         if state == State.HUNT and hunt_started_at is None:
                             hunt_started_at = time.monotonic()
+                            if tactics is not None:
+                                tactics.reset()
+                            pcfg_now = get_profile(last_ui_profile, last_ui_mob_trigger)
+                            telemetry.start_hunt(
+                                ctrl.hunt,
+                                ctrl.verified_vocation or ctrl.vocation,
+                                pcfg_now["key"],
+                                pcfg_now["mob_trigger"],
+                                hunt_started_at,
+                            )
                         elif state in (State.WIN, State.DEATH, State.MAIN):
+                            if telemetry.active:
+                                rec_t = telemetry.flush(state.value, time.monotonic())
+                                if rec_t:
+                                    self.send(
+                                        "log",
+                                        f"TELEMETRIA | {rec_t['hunt']} ({rec_t['profile']}, X={rec_t['mob_trigger']}): "
+                                        f"Âncora {rec_t['phase_pct'].get('ancora', 0)}% · Kite {rec_t['phase_pct'].get('kite_devagar', 0)}% · "
+                                        f"Retorno XP {rec_t['phase_pct'].get('retornar_xp', 0)}% | "
+                                        f"Mobs {rec_t['avg_mobs']} (pico {rec_t['mob_peak']}) · Orbs {rec_t['avg_orbs']} · "
+                                        f"Danos {rec_t['damage_events']} | {rec_t['suggestion']}",
+                                    )
                             if state == State.WIN and ctrl.bestiary_campaign is not None and browser is not None and state != last_state:
                                 texts = browser.read_bestiary_tracker()
                                 if texts:
@@ -1200,6 +1305,8 @@ class AccountPane(tk.Frame):
                                     ctrl.bestiary_campaign.observe(snap, victory=True)
                                     ctrl.bestiary_campaign.observe(snap, victory=True)
                             hunt_started_at = None
+                            if tactics is not None:
+                                tactics.reset()
                             if study_rec is not None:
                                 study_rec.reset_hunt()
                         if state in (State.WIN, State.DEATH) and state != last_state:
@@ -1223,6 +1330,7 @@ class AccountPane(tk.Frame):
                                 allow_diagonals=bool(live and move),
                                 projectile_tracker=proj_tracker if (live and move) else None,
                                 now=time.monotonic(),
+                                tactics=tactics if (live and move) else None,
                             )
                             result = observation.result()
                             # If resumed mid-hunt without visiting MAIN yet, read the player's nameplate directly above the HP bar once.
@@ -1449,8 +1557,31 @@ class AccountPane(tk.Frame):
                                         feedback.previous = None
                                         self.send("log", f"DASH | Esquiva de emergência (Espaço 6 SQM -> {dx_px},{dy_px})")
                                 if not dashed and observation.key:
-                                    if hold_key(observation.key, mon):
+                                    if hold_key(
+                                        observation.key,
+                                        mon,
+                                        hold_scale=observation.hold_scale,
+                                        step_pause_s=observation.step_pause_s,
+                                    ):
                                         feedback.issued(observation.key, observation.field)
+                                        if tactics is not None:
+                                            tactics.record_step(observation.key, observation.tactical_phase, observation.hold_scale)
+                                elif not dashed and observation.key is None:
+                                    # Anchor / Hold position: release WASD cleanly so character stands still for max DPS!
+                                    release_bg_keys()
+                                    feedback.previous = None
+                                if telemetry.active:
+                                    p_pt = next(((x, y) for k, x, y in observation.marks if k == "player"), None)
+                                    hp_r = estimate_player_hp(observation.field, p_pt) if p_pt else None
+                                    pcfg_now = get_profile(last_ui_profile, last_ui_mob_trigger)
+                                    telemetry.observe(
+                                        marks=observation.marks,
+                                        phase=observation.tactical_phase or "equilibrado",
+                                        profile=pcfg_now["key"],
+                                        mob_trigger=pcfg_now["mob_trigger"],
+                                        dashed=dashed,
+                                        hp_ratio=hp_r,
+                                    )
                             else:
                                 release_bg_keys()
                                 if action.kind == "wait" and browser is not None:
@@ -1539,6 +1670,8 @@ class AccountPane(tk.Frame):
                     boss_rec = getattr(self, "boss_rec", None)
                     if boss_rec is not None and boss_rec.active:
                         boss_rec.stop()
+                    if telemetry.active:
+                        telemetry.flush("INTERROMPIDA", time.monotonic())
                     if study_rec is not None and study_rec.saved_count > 0:
                         summarize_study(ROOT / "capturas" / "estudo", ROOT / "reports" / "study_summary.json")
         except Exception as e:

@@ -19,6 +19,7 @@ RELEASE_PY_FILES = (
     "browser_backend.py",
     "core.py",
     "diagnostics.py",
+    "hunt_profiles.py",
     "painel.py",
     "party_hub_ui.py",
     "party_nav.py",
@@ -43,6 +44,8 @@ RELEASE_STATIC_FILES = (
 DEFAULT_CLEAN_CFG = {
     "hunt": "Rookgaard",
     "vocation": "Qualquer (ativa)",
+    "combat_profile": "Âncora / Tanque",
+    "mob_trigger": 8,
     "mode": "bestiario",
     "background": True,
     "resume_active": True,

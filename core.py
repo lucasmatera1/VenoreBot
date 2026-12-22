@@ -343,7 +343,18 @@ class Object:
     x:float  # relative tiles
     y:float
 
-def choose_move(objects,previous=None,blocked=(),recent=(),allow_diagonals=False):
+def choose_move(
+    objects,
+    previous=None,
+    blocked=(),
+    recent=(),
+    allow_diagonals=False,
+    *,
+    enemy_weight=1.0,
+    return_vector=None,
+    return_weight=1.0,
+    prefer_emptier_side=False,
+):
     """Scores 4 cardinal or 8 omnidirectional moves over a short horizon."""
     dirs={"w":(0.0,-1.0),"a":(-1.0,0.0),"s":(0.0,1.0),"d":(1.0,0.0)}
     if allow_diagonals:
@@ -376,20 +387,36 @@ def choose_move(objects,previous=None,blocked=(),recent=(),allow_diagonals=False
     chest_scale=max(0.75,loot_scale)
     # Commit to the single nearest chest/bag so opposite chests never cancel out.
     nearest_chest=min(chests,key=lambda o:math.hypot(o.x,o.y),default=None)
+    ret_unit=None
+    if return_vector is not None:
+        rmag=math.hypot(return_vector[0],return_vector[1])
+        if rmag>=0.4:
+            ret_unit=(return_vector[0]/rmag,return_vector[1]/rmag)
     scores={}
     for key,(dx,dy) in dirs.items():
         if key not in tiers or tiers[key]!=best_tier: continue
         score=0
+        ew=float(enemy_weight)
+        cone_mobs=0.0
         for m in monsters:
             # Step 1 (immediate landing tile): strong avoidance of actual close contact (< 2.0 tiles)
             d1=math.hypot(dx-m.x,dy-m.y)
-            score -= (16.0 if d1<1.3 else 3.5 if d1<2.0 else 0.70/(d1+.3))
+            score -= ew*(16.0 if d1<1.3 else 3.5 if d1<2.0 else 0.70/(d1+.3))
             # Step 2 (short lookahead): moderate avoidance so bot curves around packs without fleeing distant mobs
             d2=math.hypot(dx*2-m.x,dy*2-m.y)
-            score -= (4.5 if d2<1.2 else 1.2 if d2<1.9 else 0.35/(d2+.3))
+            score -= ew*(4.5 if d2<1.2 else 1.2 if d2<1.9 else 0.35/(d2+.3))
             # Step 3 (macro awareness): gentle crowd gradient only, no 4-tile fear bubble
             d3=math.hypot(dx*3-m.x,dy*3-m.y)
-            score -= 0.40/(d3+.4)
+            score -= ew*(0.40/(d3+.4))
+            if prefer_emptier_side:
+                md=math.hypot(m.x,m.y)
+                if 0.2<md<=7.5:
+                    align=(dx*m.x+dy*m.y)/md
+                    if align>0.25:
+                        cone_mobs+=align/(1.0+md*0.25)
+        if prefer_emptier_side and cone_mobs>0:
+            # Slow-kite macro steering: explicitly prefer the quadrant with the fewest monsters.
+            score -= min(4.2, 0.95*cone_mobs)
         # Multi-step escape gradient out of Boss SQM AoEs and incoming projectiles.
         for k in (1,2,3,4):
             px,py=dx*k,dy*k
@@ -426,6 +453,9 @@ def choose_move(objects,previous=None,blocked=(),recent=(),allow_diagonals=False
         if nearest_chest is not None:
             orb_pull*=0.20
         score+=max(-5.8,min(5.8,orb_pull+chest_pull))
+        # Post-kite XP return pull: steer smoothly back toward where the pack died once safe.
+        if ret_unit is not None and nearest_chest is None and not threats:
+            score+=1.35*float(return_weight)*loot_scale*(dx*ret_unit[0]+dy*ret_unit[1])
         # Party Navigation cohesion: gently regroup if a party teammate drifts far (> 3.2 tiles)
         # so all 3 chars keep the party XP bonus, while spreading slightly (< 0.85 tiles) to avoid shared AoEs.
         if allies and nearest_chest is None:

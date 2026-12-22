@@ -1,4 +1,4 @@
-VenoreBot Studio V2.2 - Guia Rapido (1-Clique)
+VenoreBot Studio V2.3 - Guia Rapido (1-Clique)
 ====================================================
 
 Como instalar (Windows 10/11 - sem baixar nada separado):

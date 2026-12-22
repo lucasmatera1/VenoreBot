@@ -131,9 +131,28 @@ def choose_dash(field,marks,objects,*,key=None,dash_tiles=6.0):
             break
     return best_pt
 
-def options(field,marks,objects,previous=None,banned=(),recent=(),allow_diagonals=False):
+def options(
+    field,
+    marks,
+    objects,
+    previous=None,
+    banned=(),
+    recent=(),
+    allow_diagonals=False,
+    *,
+    enemy_weight=1.0,
+    return_vector=None,
+    return_weight=1.0,
+    prefer_emptier_side=False,
+    allow_stay=False,
+):
     player=next(((x,y) for k,x,y in marks if k=="player"),None)
     if not player or not objects: return None,{},[]
+    if allow_stay:
+        stay_hazard=any(o.kind=="danger" and math.hypot(o.x,o.y)<1.6 for o in objects)
+        stay_contact=any(o.kind=="enemy" and math.hypot(o.x,o.y)<1.4 for o in objects)
+        if not stay_hazard and not stay_contact:
+            return None,{},[]
     tile=field.shape[1]/15.
     x,y=player
     h,w=field.shape[:2]
@@ -163,7 +182,17 @@ def options(field,marks,objects,previous=None,banned=(),recent=(),allow_diagonal
                 blocked.add(dk)
             elif any(t.kind=="enemy" and max(abs(t.x-dx),abs(t.y-dy))<.70 for t in objects):
                 blocked.add(dk)
-    _,score=choose_move(objects,previous,blocked,recent=recent,allow_diagonals=allow_diagonals)
+    _,score=choose_move(
+        objects,
+        previous,
+        blocked,
+        recent=recent,
+        allow_diagonals=allow_diagonals,
+        enemy_weight=enemy_weight,
+        return_vector=return_vector,
+        return_weight=return_weight,
+        prefer_emptier_side=prefer_emptier_side,
+    )
     for k in score:
         dx,dy=KEYS_8[k]
         # Discourage corridors with no exit and prefer space away from danger.

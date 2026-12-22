@@ -308,6 +308,26 @@ class BackgroundBackendTests(unittest.TestCase):
         self.assertTrue(any("MEMORIA |" in m for m in logs))
         self.assertFalse(any(m.startswith("Erro:") for m in logs))
 
+    def test_far_lands_hunts_registered_with_direct_realm_tab_lookup(self):
+        import app
+
+        expected_far_lands = [
+            "Buried Cathedral", "Forest of Life", "Oskayaat", "Salt Caves",
+            "Iksupan", "Lower Roshamuul", "Court of Summer", "Court of Winter",
+        ]
+        for h in expected_far_lands:
+            self.assertIn(h, app.HUNTS)
+            self.assertEqual(app.HUNT_REALM.get(h), "The Far Lands")
+        self.assertEqual(app.HUNT_REALM.get("Rookgaard"), "The Known World")
+
+        backend = BrowserBackend(ROOT / "work" / ".dummy_profile")
+        fake_page = Mock()
+        fake_page.is_closed.return_value = False
+        fake_page.evaluate.return_value = True
+        backend._page = fake_page
+        self.assertTrue(backend.scroll_hunt_into_view("Buried Cathedral", preferred_realm="The Far Lands"))
+        self.assertEqual(fake_page.evaluate.call_args.args[1], ["Buried Cathedral", "The Far Lands"])
+
 
 if __name__ == "__main__":
     unittest.main()

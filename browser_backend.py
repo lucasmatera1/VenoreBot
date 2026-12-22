@@ -648,14 +648,14 @@ class BrowserBackend:
         except Exception:
             return []
 
-    def scroll_hunt_into_view(self, hunt_name):
-        """Scroll the named hunt row into view (or switch continent tab) inside Porto de Venore."""
+    def scroll_hunt_into_view(self, hunt_name, preferred_realm=None):
+        """Scroll the named hunt row into view (or switch directly to its continent tab) inside Porto de Venore."""
         if not self.is_open() or not hunt_name:
             return False
         try:
             return bool(
                 self._page.evaluate(
-                    """(target) => {
+                    """([target, prefRealm]) => {
                         const clean = s => (s || '').replace(/[\\u2713\\u2714\\u2611\\u2605\\u2606\\u2022\\u00b7]/g, ' ').replace(/\\s+/g, ' ').trim().toLowerCase();
                         const want = clean(target);
                         const nodes = document.querySelectorAll('div, span, button, li, p, td');
@@ -666,12 +666,20 @@ class BrowserBackend:
                                 return true;
                             }
                         }
-                        // If hunt is not on the current continent tab, cycle continent tabs in Porto de Venore.
+                        // Switch directly to the hunt's continent tab (e.g. 'The Far Lands') if known, else cycle tabs.
                         const realms = ['the known world', 'the far lands', 'the hidden realms', 'the edge of the world'];
                         const tabs = Array.from(document.querySelectorAll('button, div, span')).filter(el => {
                             if (el.offsetParent === null || el.children.length > 2) return false;
                             return realms.includes(clean(el.innerText || el.textContent));
                         });
+                        if (prefRealm) {
+                            const wantRealm = clean(prefRealm);
+                            const exactTab = tabs.find(el => clean(el.innerText || el.textContent) === wantRealm);
+                            if (exactTab) {
+                                exactTab.click();
+                                return true;
+                            }
+                        }
                         if (tabs.length >= 2) {
                             window.__vbRealmIdx = ((window.__vbRealmIdx || 0) + 1) % tabs.length;
                             tabs[window.__vbRealmIdx].click();
@@ -679,7 +687,7 @@ class BrowserBackend:
                         }
                         return false;
                     }""",
-                    hunt_name,
+                    [hunt_name, preferred_realm or ""],
                 )
             )
         except Exception:

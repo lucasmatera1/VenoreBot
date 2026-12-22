@@ -52,12 +52,21 @@ ACTIVE_PROFILE = ProfilePaths(_parse_cli_profile(sys.argv[1:]), ROOT).ensure_rea
 CFG_PATH = ACTIVE_PROFILE.cfg_path
 CFG = ACTIVE_PROFILE.load_cfg()
 
-HUNTS = [
+KNOWN_WORLD_HUNTS = [
     "Rookgaard", "Shadowthorn", "Amazon Camp", "Orc Fortress", "Formorgar Glacier",
     "Kazordoon Mines", "Venore Swamp", "Ankrahmun Tombs", "Nargor", "Calassa",
     "Dragon Lair", "Tiquanda Jungle", "Drefia", "Pits of Inferno", "Zao",
     "The Inquisition", "Asura Palace", "Deeper Banuta",
 ]
+FAR_LANDS_HUNTS = [
+    "Buried Cathedral", "Forest of Life", "Oskayaat", "Salt Caves",
+    "Iksupan", "Lower Roshamuul", "Court of Summer", "Court of Winter",
+]
+HUNTS = KNOWN_WORLD_HUNTS + FAR_LANDS_HUNTS
+HUNT_REALM = {
+    **{h: "The Known World" for h in KNOWN_WORLD_HUNTS},
+    **{h: "The Far Lands" for h in FAR_LANDS_HUNTS},
+}
 VOCATIONS = [
     "Qualquer (ativa)", "Master Sorcerer", "Sorcerer", "Elder Druid", "Druid",
     "Royal Paladin", "Paladin", "Elite Knight", "Knight", "Assassin", "Monk",
@@ -1624,7 +1633,7 @@ class AccountPane(tk.Frame):
                                                 break
                                             continue
                                     elif state == State.HUNTS and "nao localizada" in action.reason:
-                                        if browser.scroll_hunt_into_view(ctrl.hunt):
+                                        if browser.scroll_hunt_into_view(ctrl.hunt, preferred_realm=HUNT_REALM.get(ctrl.hunt)):
                                             self.send("log", f"HUNTS | Rolando/alternando aba para exibir {ctrl.hunt}")
                                             handled_wait = True
                                             if self.stop.wait(0.25):

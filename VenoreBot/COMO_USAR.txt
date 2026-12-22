@@ -1,0 +1,16 @@
+VenoreBot Studio V2.2 - Guia Rapido (1-Clique)
+====================================================
+
+Como instalar (Windows 10/11 - sem baixar nada separado):
+1. Extraia este ZIP inteiro em uma pasta (ex: C:\VenoreBot).
+2. Clique duas vezes em INSTALAR.bat.
+   -> Ele instala automaticamente Python 3.12, Tesseract OCR, idioma Portugues (por),
+      as bibliotecas do bot e suporte ao Chrome em 2o plano!
+3. Clique duas vezes em ABRIR.bat.
+4. No VenoreBot, clique em "Login 2o plano (auto-detecta char)", faca login no
+   Venore Survivors no Chrome dedicado que abrir e feche esse Chrome.
+5. Escolha a Hunt, deixe Vocacao em "Qualquer (ativa)" (ou selecione a sua) e clique em "Iniciar".
+6. Para varias contas: clique em "+ Adicionar perfil" no topo.
+7. Atualizacoes online: quando sair versao nova, o botao "Atualizar" acende no topo
+   (ou rode ATUALIZAR.bat). Seus logins e configuracoes nunca sao apagados.
+8. Tecla de emergencia: F8 para tudo imediatamente.

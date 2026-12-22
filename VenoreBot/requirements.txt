@@ -1,0 +1,7 @@
+numpy>=1.26,<3
+opencv-python>=4.9,<5
+Pillow>=10,<13
+mss>=9,<11
+pytesseract>=0.3.13,<1
+pyautogui>=0.9.54,<1
+playwright>=1.45,<2

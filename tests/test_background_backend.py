@@ -265,6 +265,49 @@ class BackgroundBackendTests(unittest.TestCase):
         self.assertTrue(any("Hunt atualizada ao vivo para: Dragon Lair" in m for m in logs))
         self.assertTrue(any("Modo atualizado ao vivo para: Caçada Autônoma" in m for m in logs))
 
+    def test_background_loop_recovers_from_transient_memory_error(self):
+        import threading
+        from types import SimpleNamespace
+        import app
+        from core import Controller, State
+        from painel import Frame
+
+        stop_ev = threading.Event()
+        events = []
+        calls = {"n": 0}
+
+        def flaky_grab():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise MemoryError("Unable to allocate 4.88 MiB")
+            stop_ev.set()
+            return np.zeros((724, 986, 3), dtype=np.uint8)
+
+        receiver = SimpleNamespace(
+            stop=stop_ev,
+            paused=threading.Event(),
+            send=lambda k, v: events.append((k, v)),
+            cfg=dict(app.CFG),
+        )
+        fake_backend = Mock()
+        fake_backend.__enter__ = Mock(return_value=fake_backend)
+        fake_backend.__exit__ = Mock(return_value=False)
+        fake_backend.is_open.return_value = True
+        fake_backend.grab_rgb.side_effect = flaky_grab
+        fake_backend.read_char_name_dom.return_value = ""
+
+        ctrl = Controller("Calassa", 1, 1, self_heal=True)
+        with patch("app.BrowserBackend", return_value=fake_backend), \
+             patch("app.emergency", return_value=False), \
+             patch("app.check_tesseract"), \
+             patch("app.analyze", return_value=Frame(State.UNKNOWN, [], "visual")):
+            app.App.loop(receiver, ctrl, False, False, background=True)
+
+        self.assertGreaterEqual(calls["n"], 2)
+        logs = [v for k, v in events if k == "log"]
+        self.assertTrue(any("MEMORIA |" in m for m in logs))
+        self.assertFalse(any(m.startswith("Erro:") for m in logs))
+
 
 if __name__ == "__main__":
     unittest.main()

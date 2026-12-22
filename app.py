@@ -1,4 +1,4 @@
-import sys, os, time, threading, queue, json, datetime, contextlib, shutil, subprocess
+import sys, os, gc, time, threading, queue, json, datetime, contextlib, shutil, subprocess
 from windows_capture import enable_dpi_awareness, game_bounds
 DPI_MODE = enable_dpi_awareness()
 from pathlib import Path
@@ -543,6 +543,13 @@ class AccountPane(tk.Frame):
             tag = "muted"
         line = datetime.datetime.now().strftime("%H:%M:%S ") + msg + "\n"
         self.log.insert("end", line, tag)
+        # Bound UI log widget to 400 lines so multi-hour 3-tab runs never bloat Tcl RAM.
+        try:
+            line_count = int(self.log.index("end-1c").split(".")[0])
+            if line_count > 400:
+                self.log.delete("1.0", f"{line_count - 300}.0")
+        except Exception:
+            pass
         self.log.see("end")
 
     def save_field(self):
@@ -1025,26 +1032,34 @@ class AccountPane(tk.Frame):
                             continue
                         begin = time.perf_counter()
                         mon = None
-                        if browser is not None:
-                            if not browser.is_open():
-                                done_msg = "Navegador em segundo plano fechado."
-                                break
-                            captured = time.perf_counter()
-                            image = browser.grab_rgb()
-                            capture_ms = (time.perf_counter() - captured) * 1000
-                        else:
-                            mon = game_bounds()
-                            if mon is None:
-                                self.send("status", "Em espera: jogo fora de foco. Nenhum comando enviado.")
-                                self.send("field", None)
-                                if self.stop.wait(0.3):
+                        try:
+                            if browser is not None:
+                                if not browser.is_open():
+                                    done_msg = "Navegador em segundo plano fechado."
                                     break
-                                continue
-                            captured = time.perf_counter()
-                            image = rgb_from_mss(cap.grab(mon))
-                            capture_ms = (time.perf_counter() - captured) * 1000
-                            if game_bounds() != mon:
-                                continue
+                                captured = time.perf_counter()
+                                image = browser.grab_rgb()
+                                capture_ms = (time.perf_counter() - captured) * 1000
+                            else:
+                                mon = game_bounds()
+                                if mon is None:
+                                    self.send("status", "Em espera: jogo fora de foco. Nenhum comando enviado.")
+                                    self.send("field", None)
+                                    if self.stop.wait(0.3):
+                                        break
+                                    continue
+                                captured = time.perf_counter()
+                                image = rgb_from_mss(cap.grab(mon))
+                                capture_ms = (time.perf_counter() - captured) * 1000
+                                if game_bounds() != mon:
+                                    continue
+                        except MemoryError:
+                            release_bg_keys()
+                            gc.collect()
+                            self.send("log", "MEMORIA | Pico de RAM na captura; liberando memória e continuando...")
+                            if self.stop.wait(0.6):
+                                break
+                            continue
 
                         # Auto-detect logged-in character name via DOM to rename the top tab cleanly.
                         now_probe = time.monotonic()
@@ -1264,7 +1279,10 @@ class AccountPane(tk.Frame):
                                     self.send("log", "BESTIARIO | " + summary)
                                     last_bestiary_summary = summary
                                 last_bestiary = now_m
-                            self.send("frame", draw(overlay(observation.field, observation.marks, [], "", cfg), observation.marks, observation.key, observation.hints, observation.dash_target))
+                            studio_ref = getattr(self, "studio", None)
+                            tab_visible = (studio_ref is None) or (getattr(studio_ref, "active_tab", None) == profile.name)
+                            if tab_visible:
+                                self.send("frame", draw(overlay(observation.field, observation.marks, [], "", cfg), observation.marks, observation.key, observation.hints, observation.dash_target))
                             if result["player"] is None and now_m - last_failure >= 10:
                                 path = save_observation(observation, ROOT / "capturas" / "falhas", origin="live-failure" if live else "passive-live-failure", capture_ms=capture_ms)
                                 self.send("log", "FALHA SALVA | " + path.name)
@@ -1281,7 +1299,10 @@ class AccountPane(tk.Frame):
                                 msg += f" | {image.shape[1]}x{image.shape[0]}"
                             if state == State.HUNT:
                                 msg += " | Bordas não confirmadas; sem sugestão"
-                            self.send("frame", overlay(image, [], screen.lines, msg, cfg, screen.hits))
+                            studio_ref = getattr(self, "studio", None)
+                            tab_visible = (studio_ref is None) or (getattr(studio_ref, "active_tab", None) == profile.name)
+                            if tab_visible:
+                                self.send("frame", overlay(image, [], screen.lines, msg, cfg, screen.hits))
                         if boss_recording:
                             boss_rect = rect if rect is not None else campo(image)
                             b_res = boss_rec.record_frame(
@@ -1300,7 +1321,7 @@ class AccountPane(tk.Frame):
                                 else:
                                     msg = f"GRAVANDO BOSS ({b_cnt}/{boss_rec.max_frames}) | " + msg
                         if live:
-                            click_wait = 0.22 if browser is not None else 0.45
+                            click_wait = 0.34 if browser is not None else 0.45
                             if browser is not None and state == State.UNKNOWN and not ctrl.in_run and ctrl.phase != "starting":
                                 if browser.dismiss_patch_notes():
                                     self.send("log", "CLICK | Fechar notas da atualizacao (DOM)")
@@ -1407,52 +1428,11 @@ class AccountPane(tk.Frame):
                                 if self.stop.wait(0.25):
                                     break
                                 continue
+                            handled_wait = False
                             if action.kind == "click" and action.target:
                                 if do_click(action.target, mon):
                                     self.send("log", "CLICK | " + action.reason)
                                     if self.stop.wait(click_wait):
-                                        break
-                                    continue
-                            elif action.kind == "wait" and state in (State.WIN, State.DEATH) and browser is not None and "fechar resultado" in action.reason.lower():
-                                if browser.click_result_ok_dom():
-                                    self.send("log", "CLICK | Fechar resultado via OK (DOM)")
-                                    if self.stop.wait(click_wait):
-                                        break
-                                    continue
-                            elif action.kind == "wait" and state == State.TEMPLE and ctrl.auto_buy_blessings and browser is not None and "blessing regular" in action.reason:
-                                dom_buy = browser.buy_regular_blessing_dom()
-                                if dom_buy.get("status") == "clicked":
-                                    ctrl.blessing_buys += 1
-                                    ctrl.blessing_waits = 0
-                                    self.send("log", f"CLICK | Comprar blessing regular (ouro/DOM): {dom_buy.get('label')}")
-                                    if self.stop.wait(click_wait):
-                                        break
-                                    continue
-                                if dom_buy.get("status") == "insufficient_gold":
-                                    release_bg_keys()
-                                    reason = f"Ouro insuficiente para comprar blessing regular ({dom_buy.get('label')})."
-                                    if pause_ev is not None:
-                                        ctrl.pause_after_temple = False
-                                        pause_ev.set()
-                                        self.send("paused", reason + " Navegador mantido aberto.")
-                                        self.send("log", "PAUSADO | " + reason)
-                                        continue
-                                    self.send("log", "PAROU | " + reason)
-                                    done_msg = "Parou | " + reason
-                                    break
-                            elif action.kind == "wait" and state == State.HUNTS and browser is not None and "selecionar " in action.reason.lower():
-                                target_voc = ctrl.verified_vocation or ctrl.vocation
-                                if browser.select_hunts_vocation_dom(target_voc):
-                                    ctrl.phase = "hunt_vocation"
-                                    ctrl.voc_waits = 0
-                                    self.send("log", f"CLICK | Selecionar {target_voc} em Personagens (DOM)")
-                                    if self.stop.wait(click_wait):
-                                        break
-                                    continue
-                            elif action.kind == "wait" and state == State.HUNTS and browser is not None and "nao localizada" in action.reason:
-                                if browser.scroll_hunt_into_view(ctrl.hunt):
-                                    self.send("log", f"HUNTS | Rolando lista para exibir {ctrl.hunt}")
-                                    if self.stop.wait(0.18):
                                         break
                                     continue
                             elif action.kind == "move" and move and observation is not None:
@@ -1473,13 +1453,61 @@ class AccountPane(tk.Frame):
                                         feedback.issued(observation.key, observation.field)
                             else:
                                 release_bg_keys()
-                                if action.kind == "wait" and action.reason:
+                                if action.kind == "wait" and browser is not None:
+                                    if state in (State.WIN, State.DEATH) and "fechar resultado" in action.reason.lower():
+                                        if browser.click_result_ok_dom():
+                                            self.send("log", "CLICK | Fechar resultado via OK (DOM)")
+                                            handled_wait = True
+                                            if self.stop.wait(click_wait):
+                                                break
+                                            continue
+                                    elif state == State.TEMPLE and ctrl.auto_buy_blessings and "blessing regular" in action.reason:
+                                        dom_buy = browser.buy_regular_blessing_dom()
+                                        if dom_buy.get("status") == "clicked":
+                                            ctrl.blessing_buys += 1
+                                            ctrl.blessing_waits = 0
+                                            self.send("log", f"CLICK | Comprar blessing regular (ouro/DOM): {dom_buy.get('label')}")
+                                            handled_wait = True
+                                            if self.stop.wait(click_wait):
+                                                break
+                                            continue
+                                        if dom_buy.get("status") == "insufficient_gold":
+                                            reason = f"Ouro insuficiente para comprar blessing regular ({dom_buy.get('label')})."
+                                            if pause_ev is not None:
+                                                ctrl.pause_after_temple = False
+                                                pause_ev.set()
+                                                self.send("paused", reason + " Navegador mantido aberto.")
+                                                self.send("log", "PAUSADO | " + reason)
+                                                continue
+                                            self.send("log", "PAROU | " + reason)
+                                            done_msg = "Parou | " + reason
+                                            break
+                                    elif state == State.HUNTS and "selecionar " in action.reason.lower():
+                                        target_voc = ctrl.verified_vocation or ctrl.vocation
+                                        if browser.select_hunts_vocation_dom(target_voc):
+                                            ctrl.phase = "hunt_vocation"
+                                            ctrl.voc_waits = 0
+                                            self.send("log", f"CLICK | Selecionar {target_voc} em Personagens (DOM)")
+                                            handled_wait = True
+                                            if self.stop.wait(click_wait):
+                                                break
+                                            continue
+                                    elif state == State.HUNTS and "nao localizada" in action.reason:
+                                        if browser.scroll_hunt_into_view(ctrl.hunt):
+                                            self.send("log", f"HUNTS | Rolando/alternando aba para exibir {ctrl.hunt}")
+                                            handled_wait = True
+                                            if self.stop.wait(0.25):
+                                                break
+                                            continue
+                                if not handled_wait and action.kind == "wait" and action.reason:
                                     now_w = time.monotonic()
                                     if action.reason != last_wait_log or (now_w - last_wait_at) >= 2.5:
                                         self.send("log", "AGUARDANDO | " + action.reason)
                                         last_wait_log = action.reason
                                         last_wait_at = now_w
                         frames += 1
+                        if frames % 300 == 0:
+                            gc.collect()
                         elapsed = time.monotonic() - started
                         processing_ms = (time.perf_counter() - begin) * 1000 - capture_ms
                         fps = 0.0 if previous_frame_start is None else 1 / max(0.001, begin - previous_frame_start)

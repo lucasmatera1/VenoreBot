@@ -177,10 +177,11 @@ def _print_window_viewport_rgb(hwnd, viewport_w, viewport_h):
     # Web viewport sits at the bottom of Chrome's client area (below tab/address/infobars).
     x0 = bx + max(0, (cw - vw) // 2)
     y0 = by + max(0, ch - vh)
-    crop = buf[y0 : y0 + vh, x0 : x0 + vw, [2, 1, 0]]
-    if crop.shape[0] != vh or crop.shape[1] != vw:
+    roi = buf[y0 : y0 + vh, x0 : x0 + vw]
+    if roi.shape[0] != vh or roi.shape[1] != vw:
         return None
-    return np.ascontiguousarray(crop)
+    # Direct C++ SIMD BGRA->RGB conversion avoids NumPy fancy-indexing (3, H, W) temporary copies.
+    return cv2.cvtColor(roi, cv2.COLOR_BGRA2RGB)
 
 
 class BrowserBackend:
@@ -610,27 +611,34 @@ class BrowserBackend:
             return False
 
     def read_hunts_dom(self, hunt_names):
-        """Read visible hunt row/title boxes directly from DOM (<2ms, zero OCR)."""
+        """Read visible hunt row/title boxes directly from DOM (<2ms, zero OCR), stripping completion checkmarks."""
         if not self.is_open() or not hunt_names:
             return []
         try:
             raw = self._page.evaluate(
                 """(names) => {
                     const vw = window.innerWidth || 1, vh = window.innerHeight || 1;
-                    const want = new Set(names.map(n => n.toLowerCase().trim()));
+                    const clean = s => (s || '').replace(/[\\u2713\\u2714\\u2611\\u2605\\u2606\\u2022\\u00b7]/g, ' ').replace(/\\s+/g, ' ').trim();
+                    const want = new Map(names.map(n => [n.toLowerCase().trim(), n]));
                     const out = [];
-                    const nodes = document.querySelectorAll('div, span, button, li, h1, h2, h3, p');
+                    const seen = new Set();
+                    const nodes = document.querySelectorAll('div, span, button, li, h1, h2, h3, p, td');
                     for (const el of nodes) {
                         if (el.offsetParent === null) continue;
-                        const txt = (el.textContent || '').trim();
-                        if (!txt || txt.length > 40) continue;
-                        if (!want.has(txt.toLowerCase())) continue;
-                        // Skip large container wrappers; keep leaf/near-leaf text boxes
-                        if (el.children.length > 2) continue;
+                        const rawTxt = (el.innerText || el.textContent || '').trim();
+                        if (!rawTxt || rawTxt.length > 48) continue;
+                        const c = clean(rawTxt);
+                        const canon = want.get(c.toLowerCase());
+                        if (!canon) continue;
+                        // Skip large container wrappers; keep leaf/near-leaf text boxes (allows checkmark badge child).
+                        if (el.children.length > 3) continue;
                         const r = el.getBoundingClientRect();
                         if (r.width < 12 || r.height < 8 || r.width > 420 || r.height > 80) continue;
                         if (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) continue;
-                        out.push([txt, r.left / vw, r.top / vh, r.width / vw, r.height / vh]);
+                        const key = `${canon}|${Math.round(r.left / 10)}|${Math.round(r.top / 8)}`;
+                        if (seen.has(key)) continue;
+                        seen.add(key);
+                        out.push([canon, r.left / vw, r.top / vh, r.width / vw, r.height / vh]);
                     }
                     return out;
                 }""",
@@ -641,21 +649,33 @@ class BrowserBackend:
             return []
 
     def scroll_hunt_into_view(self, hunt_name):
-        """Scroll the named hunt row into view inside the Porto de Venore list (read-only, no click)."""
+        """Scroll the named hunt row into view (or switch continent tab) inside Porto de Venore."""
         if not self.is_open() or not hunt_name:
             return False
         try:
             return bool(
                 self._page.evaluate(
                     """(target) => {
-                        const want = target.toLowerCase().trim();
-                        const nodes = document.querySelectorAll('div, span, button, li, p');
+                        const clean = s => (s || '').replace(/[\\u2713\\u2714\\u2611\\u2605\\u2606\\u2022\\u00b7]/g, ' ').replace(/\\s+/g, ' ').trim().toLowerCase();
+                        const want = clean(target);
+                        const nodes = document.querySelectorAll('div, span, button, li, p, td');
                         for (const el of nodes) {
-                            const txt = (el.textContent || '').trim().toLowerCase();
-                            if (txt === want && el.offsetParent !== null) {
+                            if (el.offsetParent === null) continue;
+                            if (clean(el.innerText || el.textContent) === want && el.children.length <= 3) {
                                 el.scrollIntoView({block: 'center', behavior: 'instant'});
                                 return true;
                             }
+                        }
+                        // If hunt is not on the current continent tab, cycle continent tabs in Porto de Venore.
+                        const realms = ['the known world', 'the far lands', 'the hidden realms', 'the edge of the world'];
+                        const tabs = Array.from(document.querySelectorAll('button, div, span')).filter(el => {
+                            if (el.offsetParent === null || el.children.length > 2) return false;
+                            return realms.includes(clean(el.innerText || el.textContent));
+                        });
+                        if (tabs.length >= 2) {
+                            window.__vbRealmIdx = ((window.__vbRealmIdx || 0) + 1) % tabs.length;
+                            tabs[window.__vbRealmIdx].click();
+                            return true;
                         }
                         return false;
                     }""",
